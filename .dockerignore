@@ -1,0 +1,6 @@
+.git
+.github
+*.original
+Company_Management_System/
+Company-Management-System-main/
+.dockerignore

@@ -1,0 +1,9 @@
+Company_Management_System/
+Company-Management-System-main/
+.vscode/
+.idea/
+*.log
+Thumbs.db
+.DS_Store
+db_credentials.php
+setup.js
