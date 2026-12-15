@@ -1,227 +1,95 @@
 <?php
 /**
- * 1-Click Aiven Cloud MySQL Database Installer & Health Check
+ * 1-Click Cloudflare D1 (and MySQL Fallback) Database Installer & Health Check
  * Company Management System
  */
 error_reporting(E_ALL);
 ini_set('display_errors', 1);
 
-// Load initialization for defaults
 if (file_exists(__DIR__ . '/initialize.php')) {
     require_once(__DIR__ . '/initialize.php');
 }
+require_once(__DIR__ . '/classes/D1Connection.php');
 
-$db_server = $_POST['db_server'] ?? (defined('DB_SERVER') ? DB_SERVER : (getenv('DB_SERVER') ?: (getenv('DB_HOST') ?: 'localhost')));
-$db_port   = (int)($_POST['db_port'] ?? (defined('DB_PORT') ? DB_PORT : (getenv('DB_PORT') ?: 3306)));
-$db_user   = $_POST['db_user'] ?? (defined('DB_USERNAME') ? DB_USERNAME : (getenv('DB_USERNAME') ?: (getenv('DB_USER') ?: 'root')));
-$db_pass   = isset($_POST['db_pass']) ? $_POST['db_pass'] : (defined('DB_PASSWORD') ? DB_PASSWORD : (getenv('DB_PASSWORD') !== false ? getenv('DB_PASSWORD') : (getenv('DB_PASS') !== false ? getenv('DB_PASS') : '')));
-$db_name   = $_POST['db_name'] ?? (defined('DB_NAME') ? DB_NAME : (getenv('DB_NAME') ?: 'company_website_db'));
-
-$post_ssl = isset($_POST['db_ssl']) ? filter_var($_POST['db_ssl'], FILTER_VALIDATE_BOOLEAN) : null;
-if ($post_ssl !== null) {
-    $db_ssl = $post_ssl;
-} elseif (getenv('DB_SSL') !== false) {
-    $db_ssl = filter_var(getenv('DB_SSL'), FILTER_VALIDATE_BOOLEAN);
-} elseif (defined('DB_SSL')) {
-    $db_ssl = (bool)DB_SSL;
-} else {
-    $db_ssl = ($db_server !== 'localhost' && $db_server !== '127.0.0.1');
-}
-
-// Support direct Aiven Service URI parsing from POST
-if (!empty($_POST['aiven_uri'])) {
-    $raw_uri = trim($_POST['aiven_uri']);
-    $clean_uri = preg_replace('#^mysql://#i', 'http://', $raw_uri);
-    $parsed = parse_url($clean_uri);
-    if ($parsed && !empty($parsed['host'])) {
-        $db_server = $parsed['host'];
-        $db_port   = isset($parsed['port']) ? (int)$parsed['port'] : 3306;
-        $db_user   = isset($parsed['user']) ? urldecode($parsed['user']) : 'avnadmin';
-        $db_pass   = isset($parsed['pass']) ? urldecode($parsed['pass']) : '';
-        if (!empty($parsed['path'])) {
-            $db_name = trim($parsed['path'], '/');
-        }
-        $db_ssl = true;
-    }
-}
+$cf_api_token      = trim($_POST['cf_api_token'] ?? (defined('CF_API_TOKEN') ? CF_API_TOKEN : (getenv('CF_API_TOKEN') ?: '')));
+$cf_account_id     = trim($_POST['cf_account_id'] ?? (defined('CF_ACCOUNT_ID') ? CF_ACCOUNT_ID : (getenv('CF_ACCOUNT_ID') ?: '')));
+$cf_d1_database_id = trim($_POST['cf_d1_database_id'] ?? (defined('CF_D1_DATABASE_ID') ? CF_D1_DATABASE_ID : (getenv('CF_D1_DATABASE_ID') ?: '')));
 
 $action = $_POST['action'] ?? '';
 $status_msg = '';
 $status_type = 'info';
 $connected = false;
+$db_mode = 'Cloudflare D1';
 $server_info = '';
-$ssl_cipher = '';
 $existing_tables = [];
 $admin_verified = false;
 $import_stats = null;
+$conn = null;
 
-// Find SQL Dump File
-$sql_files = [
-    __DIR__ . '/database/company_website_db.sql',
-    __DIR__ . '/Company_Management_System/database/company_website_db.sql'
-];
-$sql_dump_path = null;
-foreach ($sql_files as $f) {
-    if (file_exists($f)) {
-        $sql_dump_path = $f;
-        break;
-    }
-}
+$d1_sql_path = __DIR__ . '/database/company_website_db_d1.sql';
+$mysql_sql_path = __DIR__ . '/database/company_website_db.sql';
+$sql_dump_path = file_exists($d1_sql_path) ? $d1_sql_path : (file_exists($mysql_sql_path) ? $mysql_sql_path : null);
 
-// Function to connect with Aiven SSL support
-function connect_db($host, $port, $user, $pass, $db, $use_ssl) {
-    mysqli_report(MYSQLI_REPORT_OFF);
-    $conn = mysqli_init();
-    if (!$conn) {
-        return [false, "mysqli_init() failed"];
-    }
-    $conn->options(MYSQLI_OPT_CONNECT_TIMEOUT, 10);
-    
-    $res = false;
-    try {
-        if ($use_ssl) {
-            $conn->ssl_set(NULL, NULL, NULL, NULL, NULL);
-            $flags = MYSQLI_CLIENT_SSL;
-            $res = @$conn->real_connect($host, $user, $pass, $db, $port, NULL, $flags);
-            if (!$res) {
-                // Fallback attempt
-                $res = @$conn->real_connect($host, $user, $pass, $db, $port);
-            }
-        } else {
-            $res = @$conn->real_connect($host, $user, $pass, $db, $port);
-        }
-    } catch (\Throwable $e) {
-        return [false, $e->getMessage()];
-    }
-    
-    if (!$res) {
-        return [false, mysqli_connect_error()];
-    }
-    $conn->set_charset("utf8mb4");
-    return [$conn, "Connected Successfully"];
-}
-
-// Attempt connection
-list($conn, $conn_err) = connect_db($db_server, $db_port, $db_user, $db_pass, $db_name, $db_ssl);
-
-if ($conn) {
-    $connected = true;
-    $server_info = $conn->server_info;
-    $ssl_res = @$conn->query("SHOW STATUS LIKE 'Ssl_cipher'");
-    if ($ssl_res && $ssl_row = $ssl_res->fetch_assoc()) {
-        $ssl_cipher = $ssl_row['Value'] ?: 'None (Plain/Local)';
-    }
-
-    // Inspect existing tables
-    $tbl_res = @$conn->query("SHOW TABLES");
-    if ($tbl_res) {
-        while ($r = $tbl_res->fetch_array()) {
-            $tname = $r[0];
-            $cnt_res = @$conn->query("SELECT COUNT(*) FROM `{$tname}`");
-            $cnt = $cnt_res ? $cnt_res->fetch_row()[0] : 0;
+function refresh_d1_state(D1Connection $d1, array &$existing_tables, bool &$admin_verified): void {
+    $existing_tables = [];
+    $admin_verified = false;
+    $tbl_res = $d1->query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+    if ($tbl_res instanceof D1Result) {
+        while ($r = $tbl_res->fetch_assoc()) {
+            $tname = $r['name'];
+            $cnt_res = $d1->query("SELECT COUNT(*) AS cnt FROM `{$tname}`");
+            $cnt = ($cnt_res instanceof D1Result && ($crow = $cnt_res->fetch_assoc())) ? (int)$crow['cnt'] : 0;
             $existing_tables[$tname] = $cnt;
         }
     }
-
-    // Verify admin user
     if (isset($existing_tables['users'])) {
-        $u_res = @$conn->query("SELECT * FROM users WHERE username = 'admin' LIMIT 1");
-        if ($u_res && $u_res->num_rows > 0) {
+        $u_res = $d1->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1");
+        if ($u_res instanceof D1Result && $u_res->num_rows > 0) {
             $admin_verified = true;
         }
     }
-
-    // Auto-save verified credentials to db_credentials.php
-    if (!empty($_POST)) {
-        $config_code = "<?php\n" .
-            "// Auto-generated by db_setup.php\n" .
-            "defined('DB_SERVER') || define('DB_SERVER', " . var_export($db_server, true) . ");\n" .
-            "defined('DB_PORT') || define('DB_PORT', " . (int)$db_port . ");\n" .
-            "defined('DB_USERNAME') || define('DB_USERNAME', " . var_export($db_user, true) . ");\n" .
-            "defined('DB_PASSWORD') || define('DB_PASSWORD', " . var_export($db_pass, true) . ");\n" .
-            "defined('DB_NAME') || define('DB_NAME', " . var_export($db_name, true) . ");\n" .
-            "defined('DB_SSL') || define('DB_SSL', " . ($db_ssl ? 'true' : 'false') . ");\n";
-        @file_put_contents(__DIR__ . '/db_credentials.php', $config_code);
-    }
-} else {
-    $status_msg = "Database Connection Failed: " . $conn_err;
-    $status_type = "danger";
 }
 
-// Handle 1-Click Import
-if ($action === 'import' && $connected) {
-    if (!$sql_dump_path) {
-        $status_msg = "Error: Database dump file (.sql) not found on server.";
+if (!empty($cf_api_token) && !empty($cf_account_id) && !empty($cf_d1_database_id)) {
+    $d1 = new D1Connection($cf_account_id, $cf_d1_database_id, $cf_api_token);
+    if ($d1->ping()) {
+        $connected = true;
+        $conn = $d1;
+        $server_info = $d1->server_info;
+        refresh_d1_state($d1, $existing_tables, $admin_verified);
+
+        if (!empty($_POST)) {
+            $config_code = "<?php\n" .
+                "// Auto-generated by db_setup.php\n" .
+                "defined('CF_API_TOKEN') || define('CF_API_TOKEN', " . var_export($cf_api_token, true) . ");\n" .
+                "defined('CF_ACCOUNT_ID') || define('CF_ACCOUNT_ID', " . var_export($cf_account_id, true) . ");\n" .
+                "defined('CF_D1_DATABASE_ID') || define('CF_D1_DATABASE_ID', " . var_export($cf_d1_database_id, true) . ");\n";
+            @file_put_contents(__DIR__ . '/db_credentials.php', $config_code);
+        }
+    } else {
+        $status_msg = "Cloudflare D1 Connection Failed: " . ($d1->error ?: 'Unknown error');
+        $status_type = "danger";
+    }
+} else {
+    $status_msg = "Cloudflare D1 credentials are not configured yet. Set CF_API_TOKEN, CF_ACCOUNT_ID, and CF_D1_DATABASE_ID in Render Environment Variables or enter them below.";
+    $status_type = "warning";
+}
+
+if ($action === 'import' && $connected && $conn instanceof D1Connection) {
+    if (!file_exists($d1_sql_path)) {
+        $status_msg = "Error: D1 SQL dump file (database/company_website_db_d1.sql) not found.";
         $status_type = "danger";
     } else {
-        $sql_content = file_get_contents($sql_dump_path);
-        
-        // Split queries safely
-        $conn->query("SET FOREIGN_KEY_CHECKS = 0;");
-        $conn->query("SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';");
-        
-        $queries = [];
-        $lines = explode("\n", $sql_content);
-        $temp = '';
-        foreach ($lines as $line) {
-            $trimmed = trim($line);
-            if ($trimmed === '' || str_starts_with($trimmed, '--') || str_starts_with($trimmed, '/*') || str_starts_with($trimmed, '#')) {
-                continue;
-            }
-            $temp .= $line . "\n";
-            if (str_ends_with($trimmed, ';')) {
-                $queries[] = $temp;
-                $temp = '';
-            }
-        }
-        if (!empty(trim($temp))) {
-            $queries[] = $temp;
-        }
+        $sql_content = file_get_contents($d1_sql_path);
+        $batch = $conn->executeBatch($sql_content);
+        refresh_d1_state($conn, $existing_tables, $admin_verified);
 
-        $executed = 0;
-        $errors = [];
-        foreach ($queries as $q) {
-            $q = trim($q);
-            if (!empty($q)) {
-                if ($conn->query($q)) {
-                    $executed++;
-                } else {
-                    $errors[] = $conn->error;
-                }
-            }
-        }
-        
-        $conn->query("SET FOREIGN_KEY_CHECKS = 1;");
-        
-        // Refresh tables list
-        $existing_tables = [];
-        $tbl_res = @$conn->query("SHOW TABLES");
-        if ($tbl_res) {
-            while ($r = $tbl_res->fetch_array()) {
-                $tname = $r[0];
-                $cnt_res = @$conn->query("SELECT COUNT(*) FROM `{$tname}`");
-                $cnt = $cnt_res ? $cnt_res->fetch_row()[0] : 0;
-                $existing_tables[$tname] = $cnt;
-            }
-        }
-        $u_res = @$conn->query("SELECT * FROM users WHERE username = 'admin' LIMIT 1");
-        if ($u_res && $u_res->num_rows > 0) {
-            $admin_verified = true;
-        }
-
-        $import_stats = [
-            'total_queries' => count($queries),
-            'executed' => $executed,
-            'errors' => count($errors),
-            'tables_created' => count($existing_tables)
-        ];
-
-        if (count($errors) === 0) {
-            $status_msg = "Database successfully imported! All tables created & Admin verified.";
+        if ($batch['success']) {
+            $status_msg = "Cloudflare D1 database successfully imported! All " . count($existing_tables) . " tables & Admin account verified.";
             $status_type = "success";
         } else {
-            $status_msg = "Database import completed with " . count($errors) . " notices/errors. Tables: " . count($existing_tables);
-            $status_type = "warning";
+            $status_msg = "D1 import failed: " . $batch['error'];
+            $status_type = "danger";
         }
     }
 }
@@ -231,7 +99,7 @@ if ($action === 'import' && $connected) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Aiven Cloud MySQL Database Setup & Health Check</title>
+    <title>Cloudflare D1 Database Setup & Health Check</title>
     <link rel="stylesheet" href="plugins/fontawesome-free/css/all.min.css">
     <link rel="stylesheet" href="dist/css/adminlte.min.css">
     <style>
@@ -239,30 +107,26 @@ if ($action === 'import' && $connected) {
         .card { background: #1e293b; border-radius: 12px; border: 1px solid #334155; box-shadow: 0 10px 25px rgba(0,0,0,0.3); }
         .card-header { background: #0f172a; border-bottom: 1px solid #334155; border-top-left-radius: 12px; border-top-right-radius: 12px; }
         .form-control { background: #0f172a; border: 1px solid #475569; color: #fff; }
-        .form-control:focus { background: #0f172a; color: #fff; border-color: #3b82f6; }
-        .badge-ssl { background: #059669; color: #fff; }
+        .form-control:focus { background: #0f172a; color: #fff; border-color: #f97316; }
+        .badge-cf { background: #ea580c; color: #fff; }
         .badge-table { background: #2563eb; color: #fff; }
-        .btn-gradient { background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #fff; border: none; font-weight: 600; }
-        .btn-gradient:hover { background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%); color: #fff; }
+        .btn-gradient { background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); color: #fff; border: none; font-weight: 600; }
+        .btn-gradient:hover { background: linear-gradient(135deg, #ea580c 0%, #c2410c 100%); color: #fff; }
         .btn-import { background: linear-gradient(135deg, #059669 0%, #047857 100%); color: #fff; border: none; font-weight: bold; }
         .btn-import:hover { background: linear-gradient(135deg, #047857 0%, #065f46 100%); color: #fff; }
-        .table { color: #f8fafc; }
-        .table thead th { border-color: #334155; }
-        .table td { border-color: #334155; }
     </style>
 </head>
 <body class="p-3 p-md-5">
 <div class="container" style="max-width: 950px;">
 
-    <!-- Header Banner -->
     <div class="d-flex align-items-center justify-content-between mb-4 pb-2 border-bottom border-secondary">
         <div>
-            <h2 class="mb-1 font-weight-bold"><i class="fas fa-database text-primary mr-2"></i>Aiven Cloud Database Setup</h2>
-            <p class="text-muted mb-0">Company Management System &bull; Render Reverse Proxy &bull; PHP 8.2 Compatible</p>
+            <h2 class="mb-1 font-weight-bold"><i class="fas fa-database text-warning mr-2"></i>Cloudflare D1 Database Setup</h2>
+            <p class="text-muted mb-0">Company Management System &bull; Cloudflare D1 SQLite &bull; Render Compatible</p>
         </div>
         <div>
             <?php if ($connected): ?>
-                <span class="badge badge-success p-2 font-weight-bold"><i class="fas fa-check-circle mr-1"></i> AIVEN CONNECTED</span>
+                <span class="badge badge-success p-2 font-weight-bold"><i class="fas fa-check-circle mr-1"></i> D1 CONNECTED</span>
             <?php else: ?>
                 <span class="badge badge-danger p-2 font-weight-bold"><i class="fas fa-times-circle mr-1"></i> DISCONNECTED</span>
             <?php endif; ?>
@@ -276,34 +140,28 @@ if ($action === 'import' && $connected) {
         </div>
     <?php endif; ?>
 
-    <!-- Health Check Summary -->
     <div class="row mb-4">
         <div class="col-md-3 col-6 mb-3">
             <div class="card p-3 text-center">
-                <small class="text-muted text-uppercase">Database Host</small>
-                <div class="font-weight-bold text-truncate mt-1" title="<?php echo htmlspecialchars($db_server); ?>">
-                    <?php echo htmlspecialchars($db_server); ?>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-3 col-6 mb-3">
-            <div class="card p-3 text-center">
-                <small class="text-muted text-uppercase">Port & SSL</small>
+                <small class="text-muted text-uppercase">Database Engine</small>
                 <div class="font-weight-bold mt-1">
-                    Port: <?php echo $db_port; ?> 
-                    <?php if ($db_ssl): ?>
-                        <span class="badge badge-ssl ml-1">SSL ON</span>
-                    <?php else: ?>
-                        <span class="badge badge-secondary ml-1">SSL OFF</span>
-                    <?php endif; ?>
+                    <span class="badge badge-cf"><?php echo htmlspecialchars($db_mode); ?></span>
                 </div>
             </div>
         </div>
         <div class="col-md-3 col-6 mb-3">
             <div class="card p-3 text-center">
-                <small class="text-muted text-uppercase">Database Name</small>
-                <div class="font-weight-bold mt-1 text-primary">
-                    <?php echo htmlspecialchars($db_name); ?>
+                <small class="text-muted text-uppercase">Account ID</small>
+                <div class="font-weight-bold text-truncate mt-1" title="<?php echo htmlspecialchars($cf_account_id); ?>">
+                    <?php echo htmlspecialchars($cf_account_id ?: 'Not Set'); ?>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 col-6 mb-3">
+            <div class="card p-3 text-center">
+                <small class="text-muted text-uppercase">D1 Database ID</small>
+                <div class="font-weight-bold text-truncate mt-1 text-info" title="<?php echo htmlspecialchars($cf_d1_database_id); ?>">
+                    <?php echo htmlspecialchars($cf_d1_database_id ?: 'Not Set'); ?>
                 </div>
             </div>
         </div>
@@ -321,11 +179,10 @@ if ($action === 'import' && $connected) {
         </div>
     </div>
 
-    <!-- Active Tables & Verification Card -->
     <?php if ($connected && count($existing_tables) > 0): ?>
     <div class="card mb-4 border-success">
         <div class="card-header d-flex justify-content-between align-items-center">
-            <h5 class="mb-0 text-success"><i class="fas fa-table mr-2"></i>Existing Database Tables (<?php echo count($existing_tables); ?> Tables)</h5>
+            <h5 class="mb-0 text-success"><i class="fas fa-table mr-2"></i>Cloudflare D1 Tables (<?php echo count($existing_tables); ?> Tables)</h5>
             <span class="badge badge-success p-2">Ready for Live Use</span>
         </div>
         <div class="card-body">
@@ -340,7 +197,6 @@ if ($action === 'import' && $connected) {
                 <?php endforeach; ?>
             </div>
 
-            <!-- Credentials Box -->
             <div class="alert alert-dark border border-secondary mt-3 mb-0">
                 <h6 class="font-weight-bold text-info mb-2"><i class="fas fa-key mr-2"></i>Default Admin Credentials:</h6>
                 <div class="d-flex flex-wrap align-items-center gap-3">
@@ -350,7 +206,6 @@ if ($action === 'import' && $connected) {
                 </div>
             </div>
 
-            <!-- Action Buttons -->
             <div class="mt-4 d-flex flex-wrap gap-2">
                 <a href="admin/login.php" class="btn btn-primary btn-lg px-4 mr-2">
                     <i class="fas fa-sign-in-alt mr-2"></i>Go to Admin Login
@@ -358,16 +213,13 @@ if ($action === 'import' && $connected) {
                 <a href="index.php" class="btn btn-outline-light btn-lg px-4 mr-2">
                     <i class="fas fa-globe mr-2"></i>View Public Website
                 </a>
-                <form method="POST" onsubmit="return confirm('Do you want to re-import the SQL dump? This will re-insert default tables.');" style="display:inline-block;">
+                <form method="POST" onsubmit="return confirm('Reset & re-import all D1 tables from database/company_website_db_d1.sql?');" style="display:inline-block;">
                     <input type="hidden" name="action" value="import">
-                    <input type="hidden" name="db_server" value="<?php echo htmlspecialchars($db_server); ?>">
-                    <input type="hidden" name="db_port" value="<?php echo $db_port; ?>">
-                    <input type="hidden" name="db_user" value="<?php echo htmlspecialchars($db_user); ?>">
-                    <input type="hidden" name="db_pass" value="<?php echo htmlspecialchars($db_pass); ?>">
-                    <input type="hidden" name="db_name" value="<?php echo htmlspecialchars($db_name); ?>">
-                    <input type="hidden" name="db_ssl" value="<?php echo $db_ssl ? 'true' : 'false'; ?>">
+                    <input type="hidden" name="cf_api_token" value="<?php echo htmlspecialchars($cf_api_token); ?>">
+                    <input type="hidden" name="cf_account_id" value="<?php echo htmlspecialchars($cf_account_id); ?>">
+                    <input type="hidden" name="cf_d1_database_id" value="<?php echo htmlspecialchars($cf_d1_database_id); ?>">
                     <button type="submit" class="btn btn-outline-warning btn-lg">
-                        <i class="fas fa-sync-alt mr-1"></i> Re-Import Database
+                        <i class="fas fa-sync-alt mr-1"></i> Re-Import D1 Database
                     </button>
                 </form>
             </div>
@@ -375,129 +227,55 @@ if ($action === 'import' && $connected) {
     </div>
     <?php endif; ?>
 
-    <!-- 1-Click Import Card (If tables are missing or not full) -->
     <?php if ($connected && count($existing_tables) < 5): ?>
     <div class="card mb-4 border-primary">
         <div class="card-header">
-            <h5 class="mb-0 text-primary"><i class="fas fa-bolt mr-2"></i>1-Click Database Import (.sql Dump)</h5>
+            <h5 class="mb-0 text-primary"><i class="fas fa-bolt mr-2"></i>1-Click Cloudflare D1 Import</h5>
         </div>
         <div class="card-body">
-            <p>Database is connected but tables need to be created. Click the button below to initialize all tables, default administrator account, and sample data in 1 click.</p>
+            <p>Cloudflare D1 is connected, but tables need to be initialized. Click below to create all tables and insert default data.</p>
             <p class="text-muted"><i class="fas fa-file-code mr-1"></i> Dump file: <code><?php echo htmlspecialchars($sql_dump_path ?: 'Not found'); ?></code></p>
-            
             <form method="POST">
                 <input type="hidden" name="action" value="import">
-                <input type="hidden" name="db_server" value="<?php echo htmlspecialchars($db_server); ?>">
-                <input type="hidden" name="db_port" value="<?php echo $db_port; ?>">
-                <input type="hidden" name="db_user" value="<?php echo htmlspecialchars($db_user); ?>">
-                <input type="hidden" name="db_pass" value="<?php echo htmlspecialchars($db_pass); ?>">
-                <input type="hidden" name="db_name" value="<?php echo htmlspecialchars($db_name); ?>">
-                <input type="hidden" name="db_ssl" value="<?php echo $db_ssl ? 'true' : 'false'; ?>">
-                
+                <input type="hidden" name="cf_api_token" value="<?php echo htmlspecialchars($cf_api_token); ?>">
+                <input type="hidden" name="cf_account_id" value="<?php echo htmlspecialchars($cf_account_id); ?>">
+                <input type="hidden" name="cf_d1_database_id" value="<?php echo htmlspecialchars($cf_d1_database_id); ?>">
                 <button type="submit" class="btn btn-import btn-lg px-4" <?php echo !$sql_dump_path ? 'disabled' : ''; ?>>
-                    <i class="fas fa-file-import mr-2"></i> Run 1-Click Database Import
+                    <i class="fas fa-file-import mr-2"></i> Run 1-Click D1 Import
                 </button>
             </form>
         </div>
     </div>
     <?php endif; ?>
 
-    <!-- Configuration Form -->
     <div class="card mb-4">
         <div class="card-header">
-            <h5 class="mb-0"><i class="fas fa-sliders-h mr-2"></i>Database Connection Settings</h5>
+            <h5 class="mb-0"><i class="fas fa-sliders-h mr-2"></i>Cloudflare D1 Connection Settings</h5>
         </div>
         <div class="card-body">
-            <p class="text-muted small">You can test custom credentials or use the pre-configured environment variables from Render.</p>
-
-            <!-- Quick Service URI Auto-Fill Box -->
-            <div class="p-3 mb-4 rounded" style="background: rgba(37, 99, 235, 0.12); border: 1px dashed #3b82f6;">
-                <label class="text-primary font-weight-bold mb-1">
-                    <i class="fas fa-magic mr-1"></i> Quick 1-Click Paste from Aiven Service URI:
-                </label>
-                <div class="input-group mb-2">
-                    <input type="text" id="aiven_uri_input" class="form-control" placeholder="mysql://avnadmin:password@mysql-xxxx.aivencloud.com:26284/defaultdb?ssl-mode=REQUIRED">
-                    <div class="input-group-append">
-                        <button type="button" class="btn btn-primary font-weight-bold" onclick="parseAivenURI()">
-                            <i class="fas fa-arrow-down mr-1"></i> Auto-Fill Fields
-                        </button>
-                    </div>
-                </div>
-                <small class="text-muted"><i class="fas fa-info-circle mr-1"></i> Aiven Console me apne service page se <strong>Service URI</strong> copy karke yahan paste karein aur "Auto-Fill" par click karein.</small>
-            </div>
-
-            <form method="POST" id="db_config_frm">
-                <div class="form-row">
-                    <div class="form-group col-md-8">
-                        <label>DB_SERVER (Host)</label>
-                        <input type="text" name="db_server" class="form-control" value="<?php echo htmlspecialchars($db_server); ?>" required>
-                    </div>
-                    <div class="form-group col-md-4">
-                        <label>DB_PORT</label>
-                        <input type="number" name="db_port" class="form-control" value="<?php echo $db_port; ?>" required>
-                    </div>
+            <p class="text-muted small">Set <code>CF_API_TOKEN</code>, <code>CF_ACCOUNT_ID</code>, and <code>CF_D1_DATABASE_ID</code> in Render Environment Variables, or test/save them here.</p>
+            <form method="POST">
+                <div class="form-group">
+                    <label>CF_API_TOKEN</label>
+                    <input type="password" name="cf_api_token" class="form-control" value="<?php echo htmlspecialchars($cf_api_token); ?>" required>
                 </div>
                 <div class="form-row">
                     <div class="form-group col-md-6">
-                        <label>DB_USERNAME</label>
-                        <input type="text" name="db_user" class="form-control" value="<?php echo htmlspecialchars($db_user); ?>" required>
+                        <label>CF_ACCOUNT_ID</label>
+                        <input type="text" name="cf_account_id" class="form-control" value="<?php echo htmlspecialchars($cf_account_id); ?>" required>
                     </div>
                     <div class="form-group col-md-6">
-                        <label>DB_PASSWORD</label>
-                        <input type="password" name="db_pass" class="form-control" value="<?php echo htmlspecialchars($db_pass); ?>">
-                    </div>
-                </div>
-                <div class="form-row">
-                    <div class="form-group col-md-8">
-                        <label>DB_NAME</label>
-                        <input type="text" name="db_name" class="form-control" value="<?php echo htmlspecialchars($db_name); ?>" required>
-                    </div>
-                    <div class="form-group col-md-4">
-                        <label>DB_SSL</label>
-                        <select name="db_ssl" class="form-control">
-                            <option value="true" <?php echo $db_ssl ? 'selected' : ''; ?>>Enabled (Required for Aiven Cloud)</option>
-                            <option value="false" <?php echo !$db_ssl ? 'selected' : ''; ?>>Disabled (Localhost / Plain)</option>
-                        </select>
+                        <label>CF_D1_DATABASE_ID</label>
+                        <input type="text" name="cf_d1_database_id" class="form-control" value="<?php echo htmlspecialchars($cf_d1_database_id); ?>" required>
                     </div>
                 </div>
                 <button type="submit" class="btn btn-gradient px-4">
-                    <i class="fas fa-sync mr-2"></i>Test & Save Connection
+                    <i class="fas fa-sync mr-2"></i>Test & Save D1 Connection
                 </button>
             </form>
         </div>
     </div>
 
 </div>
-
-<script>
-function parseAivenURI(){
-    var raw = document.getElementById('aiven_uri_input').value.trim();
-    if(!raw){
-        alert('Kripya pehle apna Aiven Service URI paste karein.');
-        return;
-    }
-    try {
-        var clean = raw.replace(/^mysql:\/\//i, 'http://');
-        var u = new URL(clean);
-        var host = u.hostname;
-        var port = u.port || 3306;
-        var user = decodeURIComponent(u.username);
-        var pass = decodeURIComponent(u.password);
-        var path = u.pathname.replace(/^\//, '');
-        var db = path.split('?')[0] || 'defaultdb';
-
-        document.querySelector('input[name="db_server"]').value = host;
-        document.querySelector('input[name="db_port"]').value = port;
-        document.querySelector('input[name="db_user"]').value = user;
-        document.querySelector('input[name="db_pass"]').value = pass;
-        document.querySelector('input[name="db_name"]').value = db;
-        document.querySelector('select[name="db_ssl"]').value = 'true';
-        
-        alert('Aiven details successfully auto-filled! Ab "Test & Save Connection" par click karein.');
-    } catch(e) {
-        alert('Invalid URI format. Kripya niche diye gaye fields me manually Host, Port, User, Password bharein.');
-    }
-}
-</script>
 </body>
 </html>

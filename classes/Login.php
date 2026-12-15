@@ -18,7 +18,7 @@ class Login extends DBConnection {
 	private function check_users_table(){
 		if(!$this->conn) return false;
 		$check = @$this->conn->query("SHOW TABLES LIKE 'users'");
-		return ($check && $check instanceof mysqli_result && $check->num_rows > 0);
+		return ($check && db_is_result($check) && $check->num_rows > 0);
 	}
 	public function login(){
 		extract($_POST);
@@ -42,8 +42,9 @@ class Login extends DBConnection {
 		}
 
 		$safe_username = $this->conn->real_escape_string($username);
-		$qry = @$this->conn->query("SELECT * from users where username = '{$safe_username}' and password = md5('{$password}') ");
-		if($qry && $qry instanceof mysqli_result && $qry->num_rows > 0){
+		$hashed_password = md5($password);
+		$qry = @$this->conn->query("SELECT * from users where username = '{$safe_username}' and password = '{$hashed_password}' ");
+		if($qry && db_is_result($qry) && $qry->num_rows > 0){
 			foreach($qry->fetch_array() as $k => $v){
 				if(!is_numeric($k) && $k != 'password'){
 					$this->settings->set_userdata($k, $v);
@@ -74,7 +75,7 @@ class Login extends DBConnection {
 		$code = $this->conn->real_escape_string($code ?? '');
 
 		$qry = @$this->conn->query("SELECT * from establishment where code = '$code' ");
-		if($qry && $qry instanceof mysqli_result && $qry->num_rows > 0){
+		if($qry && db_is_result($qry) && $qry->num_rows > 0){
 			foreach($qry->fetch_array() as $k => $v){
 				if(!is_numeric($k)){
 					$this->settings->set_userdata($k,$v);
@@ -95,8 +96,10 @@ class Login extends DBConnection {
 		$email = $this->conn->real_escape_string($email ?? '');
 		$password = $password ?? '';
 
-		$qry = @$this->conn->query("SELECT * from people where email = '$email' and `password` = md5('$password') ");
-		if($qry && $qry instanceof mysqli_result && $qry->num_rows > 0){
+		$hashed_password = md5($password);
+
+		$qry = @$this->conn->query("SELECT * from people where email = '$email' and `password` = '{$hashed_password}' ");
+		if($qry && db_is_result($qry) && $qry->num_rows > 0){
 			foreach($qry->fetch_array() as $k => $v){
 				if(!is_numeric($k)){
 					$this->settings->set_userdata($k,$v);

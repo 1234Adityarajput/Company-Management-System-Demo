@@ -23,7 +23,7 @@ Class Content extends DBConnection {
 	}
 	public function service(){
 		if(!$this->conn){
-			return json_encode(array('status'=>'failed','message'=>'Database connection is not available. Please configure Aiven DB in db_setup.php'));
+			return json_encode(array('status'=>'failed','message'=>'Database connection is not available. Please configure Cloudflare D1 or DB in db_setup.php'));
 		}
 		extract($_POST);
 		$data = "";
@@ -73,7 +73,7 @@ Class Content extends DBConnection {
 		extract($_POST);
 		$safe_id = (int)$id;
 		$row = $this->conn->query("SELECT file_path FROM services where id = {$safe_id}");
-		$fpath = ($row && $row instanceof mysqli_result) ? ($row->fetch_array()['file_path'] ?? '') : '';
+		$fpath = ($row && db_is_result($row)) ? ($row->fetch_array()['file_path'] ?? '') : '';
 		$qry = $this->conn->query("DELETE FROM services where id = {$safe_id}");
 		if($qry){
 			if(!empty($fpath) && is_file(base_app.$fpath))
@@ -141,7 +141,7 @@ Class Content extends DBConnection {
 		extract($_POST);
 		$safe_id = (int)$id;
 		$row = $this->conn->query("SELECT file_path FROM testimonials where id = {$safe_id}");
-		$fpath = ($row && $row instanceof mysqli_result) ? ($row->fetch_array()['file_path'] ?? '') : '';
+		$fpath = ($row && db_is_result($row)) ? ($row->fetch_array()['file_path'] ?? '') : '';
 		$qry = $this->conn->query("DELETE FROM testimonials where id = {$safe_id}");
 		if($qry){
 			if(!empty($fpath) && is_file(base_app.$fpath))
@@ -212,7 +212,7 @@ Class Content extends DBConnection {
 		extract($_POST);
 		$safe_id = (int)$id;
 		$row = $this->conn->query("SELECT file_path FROM clients where id = {$safe_id}");
-		$fpath = ($row && $row instanceof mysqli_result) ? ($row->fetch_array()['file_path'] ?? '') : '';
+		$fpath = ($row && db_is_result($row)) ? ($row->fetch_array()['file_path'] ?? '') : '';
 		$qry = $this->conn->query("DELETE FROM clients where id = {$safe_id}");
 		if($qry){
 			if(!empty($fpath) && is_file(base_app.$fpath))

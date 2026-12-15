@@ -5,9 +5,9 @@
 <?php endif;?>
 <?php 
 	$meta = [];
-	if(isset($conn) && $conn instanceof mysqli){
+	if(isset($conn) && db_is_connected($conn)){
 		$qry = @$conn->query("SELECT * from contacts ");
-		if($qry && $qry instanceof mysqli_result){
+		if($qry && db_is_result($qry)){
 			while($row = $qry->fetch_assoc()){
 				$meta[$row['meta_field']] = $row['meta_value'];
 			}

@@ -99,7 +99,7 @@
                       <a href="<?php echo base_url ?>db_setup.php" target="_blank" class="nav-link">
                         <i class="nav-icon fas fa-database text-info"></i>
                         <p>
-                          Aiven DB Setup
+                          DB Health & Setup
                         </p>
                       </a>
                     </li>

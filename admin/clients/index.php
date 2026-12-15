@@ -37,8 +37,8 @@
 				<tbody>
 					<?php
 					$i = 1;
-					$qry = (isset($conn) && $conn instanceof mysqli) ? @$conn->query("SELECT * FROM `clients` order by company_name asc ") : false;
-					if($qry && $qry instanceof mysqli_result):
+					$qry = (isset($conn) && db_is_connected($conn)) ? @$conn->query("SELECT * FROM `clients` order by company_name asc ") : false;
+					if($qry && db_is_result($qry)):
 					while($row= $qry->fetch_assoc()):
 						$row['description'] = strip_tags(stripcslashes(html_entity_decode($row['description'])));
 					?>

@@ -31,8 +31,8 @@
 				<tbody>
 					<?php
 					$i = 1;
-					$qry = (isset($conn) && $conn instanceof mysqli) ? @$conn->query("SELECT * FROM `services` order by `title` asc") : false;
-					if($qry && $qry instanceof mysqli_result):
+					$qry = (isset($conn) && db_is_connected($conn)) ? @$conn->query("SELECT * FROM `services` order by `title` asc") : false;
+					if($qry && db_is_result($qry)):
 					while($row= $qry->fetch_assoc()):
 						$desc = html_entity_decode($row['description']);
 						$dest = strip_tags($desc);

@@ -5,7 +5,7 @@ if(isset($_SESSION['msg_status'])){
    unset($_SESSION['msg_status']);
 }
 if(isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] == "POST" && isset($_POST['full_name'])){
-   if(isset($conn) && $conn instanceof mysqli){
+   if(isset($conn) && db_is_connected($conn)){
        $data = '';
        foreach($_POST as $k => $v){
           $v = $conn->real_escape_string($v);
@@ -36,9 +36,9 @@ $contact = [
     'twitter' => 'https://twitter.com',
     'linkin' => 'https://linkedin.com'
 ];
-if(isset($conn) && $conn instanceof mysqli){
+if(isset($conn) && db_is_connected($conn)){
     $c_qry = @$conn->query("SELECT * FROM contacts");
-    if($c_qry && $c_qry instanceof mysqli_result && $c_qry->num_rows > 0){
+    if($c_qry && db_is_result($c_qry) && $c_qry->num_rows > 0){
         while($row = $c_qry->fetch_assoc()){
             if(!empty($row['meta_value'])){
                 $contact[$row['meta_field']] = $row['meta_value'];
@@ -133,9 +133,9 @@ if(isset($conn) && $conn instanceof mysqli){
          <div class="nine columns main-col">
           <?php 
           $services = [];
-          if(isset($conn) && $conn instanceof mysqli){
+          if(isset($conn) && db_is_connected($conn)){
               $e_qry = @$conn->query("SELECT * FROM services order by title asc");
-              if($e_qry && $e_qry instanceof mysqli_result && $e_qry->num_rows > 0){
+              if($e_qry && db_is_result($e_qry) && $e_qry->num_rows > 0){
                   while($r = $e_qry->fetch_assoc()){
                       $services[] = $r;
                   }
@@ -185,9 +185,9 @@ if(isset($conn) && $conn instanceof mysqli){
             <div id="portfolio-wrapper" class="bgrid-quarters s-bgrid-thirds cf">
                <?php 
                $clients = [];
-               if(isset($conn) && $conn instanceof mysqli){
+               if(isset($conn) && db_is_connected($conn)){
                    $p_qry = @$conn->query("SELECT * FROM clients order by company_name asc");
-                   if($p_qry && $p_qry instanceof mysqli_result && $p_qry->num_rows > 0){
+                   if($p_qry && db_is_result($p_qry) && $p_qry->num_rows > 0){
                        while($r = $p_qry->fetch_assoc()){
                            $clients[] = $r;
                        }
@@ -263,9 +263,9 @@ if(isset($conn) && $conn instanceof mysqli){
                   <ul class="slides" id='testimonial-quotes'>
                      <?php 
                      $testimonials = [];
-                     if(isset($conn) && $conn instanceof mysqli){
+                     if(isset($conn) && db_is_connected($conn)){
                          $t_qry = @$conn->query("SELECT * FROM testimonials order by RAND() ");
-                         if($t_qry && $t_qry instanceof mysqli_result && $t_qry->num_rows > 0){
+                         if($t_qry && db_is_result($t_qry) && $t_qry->num_rows > 0){
                              while($r = $t_qry->fetch_assoc()){
                                  $testimonials[] = $r;
                              }

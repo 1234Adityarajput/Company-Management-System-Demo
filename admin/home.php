@@ -4,7 +4,7 @@ $clients_cnt = 0;
 $testimonials_cnt = 0;
 $messages_cnt = 0;
 
-if(isset($conn) && $conn instanceof mysqli){
+if(isset($conn) && db_is_connected($conn)){
     $r1 = @$conn->query("SELECT count(*) FROM services");
     if($r1 && $row = $r1->fetch_row()) $services_cnt = $row[0];
     
@@ -24,15 +24,15 @@ if(isset($conn) && $conn instanceof mysqli){
     <button type="button" class="close" data-dismiss="alert" aria-label="Close">
         <span aria-hidden="true">&times;</span>
     </button>
-    <h5 class="font-weight-bold"><i class="icon fas fa-exclamation-triangle text-dark"></i> Aiven Database Setup Kya Hai & Isko Kaise Connect Karein?</h5>
+    <h5 class="font-weight-bold"><i class="icon fas fa-exclamation-triangle text-dark"></i> Database Connection Required</h5>
     <p class="mb-2">
-        Aapki website Render par successfully live run ho rahi hai aur aap Default Administrator session me hain. Lekin <strong>Aiven Cloud MySQL Database</strong> connect hona baaki hai taaki aapka naya data (services, clients, messages) cloud me permanently save ho sake.
+        Aapki website Render par live run ho rahi hai aur aap Default Administrator session me hain. Lekin <strong>Cloudflare D1 Database</strong> connect hona baaki hai taaki aapka data cloud me permanently save ho sake.
     </p>
     <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
         <a href="<?php echo base_url ?>db_setup.php" target="_blank" class="btn btn-dark btn-sm font-weight-bold mr-2">
             <i class="fas fa-database text-warning mr-1"></i> Open 1-Click Database Setup (db_setup.php)
         </a>
-        <span class="text-muted small">Aiven Console se <strong>Service URI</strong> copy karke is tool me paste karein aur 1-click me connect & import karein.</span>
+        <span class="text-muted small">Render Environment Variables me <code>CF_API_TOKEN</code>, <code>CF_ACCOUNT_ID</code>, <code>CF_D1_DATABASE_ID</code> set karein ya db_setup.php use karein.</span>
     </div>
 </div>
 <?php endif; ?>
@@ -160,8 +160,8 @@ if(isset($conn) && $conn instanceof mysqli){
                         <tr>
                             <td>Database Status</td>
                             <td>
-                                <?php if(isset($conn) && $conn instanceof mysqli): ?>
-                                    <span class="badge badge-success"><i class="fas fa-check-circle mr-1"></i> Connected</span>
+                                <?php if(isset($conn) && db_is_connected($conn)): ?>
+                                    <span class="badge badge-success"><i class="fas fa-check-circle mr-1"></i> Connected (<?php echo ($conn instanceof D1Connection) ? 'Cloudflare D1' : 'MySQL'; ?>)</span>
                                 <?php else: ?>
                                     <span class="badge badge-warning"><i class="fas fa-exclamation-circle mr-1"></i> Disconnected</span>
                                 <?php endif; ?>

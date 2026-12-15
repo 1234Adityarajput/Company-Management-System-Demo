@@ -3,4 +3,6 @@
 *.original
 Company_Management_System/
 Company-Management-System-main/
+.env
+db_credentials.php
 .dockerignore

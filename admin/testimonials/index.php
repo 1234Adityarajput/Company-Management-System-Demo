@@ -31,8 +31,8 @@
 				<tbody>
 					<?php
 					$i = 1;
-					$qry = (isset($conn) && $conn instanceof mysqli) ? @$conn->query("SELECT * FROM `testimonials` order by unix_timestamp(`date_updated`) desc, unix_timestamp(`date_created`) desc") : false;
-					if($qry && $qry instanceof mysqli_result):
+					$qry = (isset($conn) && db_is_connected($conn)) ? @$conn->query("SELECT * FROM `testimonials` order by unix_timestamp(`date_updated`) desc, unix_timestamp(`date_created`) desc") : false;
+					if($qry && db_is_result($qry)):
 					while($row= $qry->fetch_assoc()):
 						$desc = html_entity_decode($row['message']);
 						$dest = strip_tags($desc);

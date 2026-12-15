@@ -6,4 +6,5 @@ Company-Management-System-main/
 Thumbs.db
 .DS_Store
 db_credentials.php
+.env
 setup.js

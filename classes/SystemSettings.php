@@ -35,7 +35,7 @@ class SystemSettings extends DBConnection{
 		if(!$this->conn) return false;
 		$sql = "SELECT * FROM system_info";
 		$qry = @$this->conn->query($sql);
-		if($qry && $qry instanceof mysqli_result && $qry->num_rows > 0){
+		if($qry && db_is_result($qry) && $qry->num_rows > 0){
 			while($row = $qry->fetch_assoc()){
 				$_SESSION['system_info'][$row['meta_field']] = $row['meta_value'];
 			}
@@ -45,7 +45,7 @@ class SystemSettings extends DBConnection{
 		if(!$this->conn) return false;
 		$sql = "SELECT * FROM system_info";
 		$qry = @$this->conn->query($sql);
-		if($qry && $qry instanceof mysqli_result){
+		if($qry && db_is_result($qry)){
 			while($row = $qry->fetch_assoc()){
 				if(isset($_SESSION['system_info'][$row['meta_field']]))unset($_SESSION['system_info'][$row['meta_field']]);
 				$_SESSION['system_info'][$row['meta_field']] = $row['meta_value'];
@@ -59,10 +59,12 @@ class SystemSettings extends DBConnection{
 		foreach ($_POST as $key => $value) {
 			if($key == 'welcome_message') $value = addslashes($value);
 			if(!in_array($key, array('about','privacy'))){
+				$safe_key = $this->conn->real_escape_string($key);
+				$safe_val = $this->conn->real_escape_string($value);
 				if(isset($_SESSION['system_info'][$key])){
-					$qry = $this->conn->query("UPDATE system_info set meta_value = '{$value}' where meta_field = '{$key}' ");
+					$qry = $this->conn->query("UPDATE system_info set meta_value = '{$safe_val}' where meta_field = '{$safe_key}' ");
 				}else{
-					$qry = $this->conn->query("INSERT into system_info set meta_value = '{$value}', meta_field = '{$key}' ");
+					$qry = $this->conn->query("INSERT into system_info set meta_value = '{$safe_val}', meta_field = '{$safe_key}' ");
 				}
 			}
 		}

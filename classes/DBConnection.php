@@ -2,11 +2,16 @@
 if(!defined('DB_SERVER')){
     require_once(__DIR__ . "/../initialize.php");
 }
+require_once(__DIR__ . "/D1Connection.php");
 
 class DBConnection{
     private static $shared_conn = null;
     private static $connect_attempted = false;
     private static $shared_error = null;
+
+    private $cf_api_token;
+    private $cf_account_id;
+    private $cf_d1_database_id;
 
     private $host;
     private $port;
@@ -19,6 +24,11 @@ class DBConnection{
     public $error = null;
     
     public function __construct(){
+        // Cloudflare D1 credentials (preferred)
+        $this->cf_api_token      = defined('CF_API_TOKEN') ? CF_API_TOKEN : (getenv('CF_API_TOKEN') ?: '');
+        $this->cf_account_id     = defined('CF_ACCOUNT_ID') ? CF_ACCOUNT_ID : (getenv('CF_ACCOUNT_ID') ?: '');
+        $this->cf_d1_database_id = defined('CF_D1_DATABASE_ID') ? CF_D1_DATABASE_ID : (getenv('CF_D1_DATABASE_ID') ?: '');
+
         // Safe PHP 8.x property initialization inside constructor (supports DB_SERVER / DB_HOST, DB_USERNAME / DB_USER, DB_PASSWORD / DB_PASS)
         $this->host = defined('DB_SERVER') ? DB_SERVER : (getenv('DB_SERVER') ?: (getenv('DB_HOST') ?: 'localhost'));
         $this->port = (int)(defined('DB_PORT') ? DB_PORT : (getenv('DB_PORT') ?: 3306));
@@ -53,6 +63,22 @@ class DBConnection{
         }
 
         self::$connect_attempted = true;
+
+        // Prefer Cloudflare D1 when all 3 CF credentials are provided
+        if(!empty($this->cf_api_token) && !empty($this->cf_account_id) && !empty($this->cf_d1_database_id)){
+            $d1 = new D1Connection($this->cf_account_id, $this->cf_d1_database_id, $this->cf_api_token);
+            if($d1->ping()){
+                $this->conn = $d1;
+                self::$shared_conn = $d1;
+                return $this->conn;
+            } else {
+                $this->error = $d1->error ?: 'Cloudflare D1 connection failed';
+                $this->conn = false;
+                self::$shared_conn = false;
+                self::$shared_error = $this->error;
+                return false;
+            }
+        }
 
         // Disable mysqli throwing unhandled exceptions in PHP 8.1+
         mysqli_report(MYSQLI_REPORT_OFF);

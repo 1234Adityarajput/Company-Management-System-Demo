@@ -24,7 +24,7 @@ Class Zone extends DBConnection {
 		$code = isset($code) ? $this->conn->real_escape_string($code) : '';
 		if(empty($id)){
 			$res = @$this->conn->query("SELECT * FROM barangay_list where code = '$code' ");
-			$chk = ($res && $res instanceof mysqli_result) ? $res->num_rows : 0;
+			$chk = ($res && db_is_result($res)) ? $res->num_rows : 0;
 			if($chk > 0){
 				return 3;
 			}else{
@@ -40,7 +40,7 @@ Class Zone extends DBConnection {
 		}else{
 			$safe_id = (int)$id;
 			$res = @$this->conn->query("SELECT * FROM barangay_list where code = '$code' and id != $safe_id");
-			$chk = ($res && $res instanceof mysqli_result) ? $res->num_rows : 0;
+			$chk = ($res && db_is_result($res)) ? $res->num_rows : 0;
 			if($chk > 0){
 				return 3;
 			}else{

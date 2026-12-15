@@ -4,10 +4,10 @@
 </script>
 <?php endif;?>
 <?php 
-if(isset($_GET['id']) && isset($conn) && $conn instanceof mysqli){
+if(isset($_GET['id']) && isset($conn) && db_is_connected($conn)){
 	$safe_id = $conn->real_escape_string($_GET['id']);
 	$qry = @$conn->query("SELECT * from clients where id = '{$safe_id}' ");
-	if($qry && $qry instanceof mysqli_result && $qry->num_rows > 0){
+	if($qry && db_is_result($qry) && $qry->num_rows > 0){
 		foreach($qry->fetch_array() as $k => $v){
 			if(!is_numeric($k)){
 				$$k = $v;

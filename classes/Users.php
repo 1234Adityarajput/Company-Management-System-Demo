@@ -15,7 +15,7 @@ Class Users extends DBConnection {
 		$data = '';
 		foreach($_POST as $k => $v){
 			if(!in_array($k,array('id','password'))){
-				if(isset($this->conn) && $this->conn instanceof mysqli){
+				if(isset($this->conn) && db_is_connected($this->conn)){
 					$v = $this->conn->real_escape_string($v);
 				}
 				if(!empty($data)) $data .=" , ";
